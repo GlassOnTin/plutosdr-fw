@@ -1,4 +1,50 @@
-# Maia SDR ADALM Pluto firmware
+# Maia SDR firmware for PUZHI PZSDR P201Pro (`pzsdr_p201pro`)
+
+This fork of [maia-sdr/plutosdr-fw](https://github.com/maia-sdr/plutosdr-fw) adds firmware builds and prebuilt DFU images for the **PUZHI PZSDR P201Pro** (`XC7Z020-2CLG400` + `AD9361`/`AD9363`).
+
+- Latest P201Pro release: [Releases (`pzsdr-p201pro-v0.8.3`)](https://github.com/GlassOnTin/plutosdr-fw/releases/latest)
+- Hardware reverse-engineering notes, pinout tables, and recovery tools: [GlassOnTin/pzsdr-p201pro](https://github.com/GlassOnTin/pzsdr-p201pro)
+- Upstream Maia SDR project: [maia-sdr.org](https://maia-sdr.org) ([maia-sdr/maia-sdr#163](https://github.com/maia-sdr/maia-sdr/issues/163))
+
+## Flashing the PUZHI PZSDR P201Pro
+
+Neither the upstream `pluto` nor `plutoplus` firmware image boots or probes the AD9361 on the P201Pro (different Zynq `XC7Z020` fabric, board-specific AD9361 CMOS/SPI pinout, SPI mode 1, and `MIO48` USB ULPI reset).
+
+> [!CAUTION]
+> The P201Pro ships with a Winbond `W25Q256` 32 MiB QSPI flash (`failed to read ear reg` under Linux `spi-nor`). Writing QSPI partitions from Linux (`pluto.frm` USB mass-storage updates, `flashcp`, `dd`, or `fw_setenv`) corrupts QSPI flash above 16 MiB. Always flash from U-Boot DFU (`run dfu_sf`) and keep the factory `mtd0` `BOOT.bin` intact.
+
+1. Download `pzsdr-p201pro-fw-pzsdr-p201pro-v0.8.3.zip` (or `pzsdr_p201pro.dfu` and `uboot-env.dfu`) from [Releases](https://github.com/GlassOnTin/plutosdr-fw/releases/latest).
+2. Remove any SD card, set the boot switch to the SD/QSPI position, and connect the USB-C port to your host. The onboard FT2232 exposes the PS UART1 console on its second serial port (`/dev/ttyUSB1` on Linux, `115200 8N1`).
+3. Open `/dev/ttyUSB1` at `115200 8N1`, power-cycle the board, press Enter during the 3-second boot countdown to stop at the `PZSDR>` U-Boot prompt, and start QSPI DFU mode:
+   ```
+   PZSDR> run dfu_sf
+   ```
+4. From the host (`0456:b674` USB download gadget), flash `uboot-env.dfu` (needed on first install so `bootargs` includes `uio_pdrv_genirq.of_id=uio_pdrv_genirq` and `fit_size=0x1400000`) and `pzsdr_p201pro.dfu`:
+   ```
+   dfu-util -d 0456:b674 -D uboot-env.dfu -a uboot-env.dfu
+   dfu-util -d 0456:b674 -D pzsdr_p201pro.dfu -a firmware.dfu
+   ```
+5. Cold power-cycle the board (unplug and reconnect USB-C) so the Winbond `W25Q256` resets to 3-byte addressing mode before Zynq BootROM reads QSPI. Do not use `dfu-util -e` warm reset.
+6. After ~15 seconds, open `http://192.168.2.1:8000` over USB RNDIS (`root` / `analog` over SSH).
+
+### Verified vs unverified on hardware
+
+- Verified on P201Pro (`XC7Z020-2CLG400` + `AD9363`): cold QSPI boot (`uboot-env.dfu` on `mtd1` + `pzsdr_p201pro.dfu` on `mtd3` with factory `BOOT.bin` on `mtd0`), `ad9361` + `cf-ad9361-lpc` RX PRBS digital interface calibration up to 61.44 MSPS, `/waterfall` WebSocket 4096-FFT (+95.4 dB RX BIST CW SNR, 105.5 dB image rejection), and 61.44 MSPS `IQ16bit` SigMF DMA recording.
+- Unverified: `boot.dfu` (FSBL + U-Boot replacement for `mtd0`) has not been flashed over the factory `BOOT.bin`, and 11 of the 12 `tx_data_out` intra-bus bit positions are unverified on RF because Maia SDR is RX-only (`DAC_DDS_DISABLE = 1`).
+
+### Building from source
+
+Clone with submodules (`GlassOnTin/{maia-sdr,linux,buildroot,u-boot-xlnx}` on `pzsdr-p201pro`):
+```
+git clone --recursive https://github.com/GlassOnTin/plutosdr-fw.git
+cd plutosdr-fw
+DOCKER_USER="$(id -u):$(id -g)" TARGET=pzsdr_p201pro docker compose run --rm build
+```
+If Vivado is not installed inside the container, `Makefile` downloads `pzsdr_p201pro_system_top.xsa` from the release assets automatically (or pass `XSA_FILE=/path/to/pzsdr_p201pro_system_top.xsa`).
+
+---
+
+# Upstream Maia SDR ADALM Pluto firmware README
 
 This repository contains the modified ADALM Pluto firmware for the
 [Maia SDR](https://maia-sdr.org) project. See
@@ -92,35 +138,4 @@ is probably better to disable `ipaddrmulti` in the Pluto+.
 The Pluto+ firmware can be built with
 ```
 TARGET=plutoplus make
-```
-
-## PUZHI PZSDR P201Pro
-
-The PUZHI PZSDR P201Pro (`pzsdr_p201pro`) uses a Zynq XC7Z020-2CLG400 and an
-AD9361/AD9363 transceiver with a board-specific FPGA pinout and USB ULPI reset
-on MIO48. Neither the `pluto` nor the `plutoplus` image will boot or probe the
-AD9361 on this board.
-
-The P201Pro ships with a Winbond W25Q256 QSPI flash chip (`failed to read ear
-reg` under the Linux `spi-nor` driver), so writing QSPI partitions from Linux
-(including the USB mass-storage `pluto.frm` update path, `flashcp`, or
-`fw_setenv`) corrupts the flash contents. Flash `pzsdr_p201pro.dfu` from the
-U-Boot prompt over the onboard FT2232 serial console (`115200 8N1`) instead:
-
-```
-PZSDR> run dfu_sf
-```
-
-Then from the host:
-
-```
-dfu-util -d 0456:b674 -D build/pzsdr_p201pro.dfu -a firmware.dfu
-```
-
-Cold power-cycle the board after the DFU transfer completes so the QSPI flash
-resets to 3-byte addressing mode before BootROM reads it.
-
-Build with:
-```
-TARGET=pzsdr_p201pro make
 ```

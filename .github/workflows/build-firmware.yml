@@ -8,6 +8,7 @@ on:
 
 jobs:
   build-firmware:
+    if: github.repository == 'maia-sdr/plutosdr-fw'
     strategy:
       matrix:
         target: [pluto, plutoplus, pzsdr_p201pro]

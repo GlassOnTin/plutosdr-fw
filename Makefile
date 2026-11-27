@@ -36,14 +36,22 @@ include scripts/$(TARGET).mk
 
 ifeq (, $(shell which dfu-suffix))
 $(warning "No dfu-utils in PATH consider doing: sudo apt-get install dfu-util")
+ifneq (1, $(NO_FRM))
 TARGETS = build/$(TARGET).frm
 ifeq (1, ${HAVE_VIVADO})
 TARGETS += build/boot.frm jtag-bootstrap
 endif
+endif
 else
-TARGETS = build/$(TARGET).dfu build/uboot-env.dfu build/$(TARGET).frm
+TARGETS = build/$(TARGET).dfu build/uboot-env.dfu
+ifneq (1, $(NO_FRM))
+TARGETS += build/$(TARGET).frm
+endif
 ifeq (1, ${HAVE_VIVADO})
-TARGETS += build/boot.dfu build/boot.frm jtag-bootstrap
+TARGETS += build/boot.dfu jtag-bootstrap
+ifneq (1, $(NO_FRM))
+TARGETS += build/boot.frm
+endif
 endif
 endif
 
@@ -81,8 +89,13 @@ u-boot-xlnx/u-boot u-boot-xlnx/tools/mkimage: TOOLCHAIN
 build/u-boot.elf: u-boot-xlnx/u-boot | build
 	cp $< $@
 
+ifneq ($(UBOOT_ENV_TXT),)
+build/uboot-env.txt: $(UBOOT_ENV_TXT) | build
+	cp $< $@
+else
 build/uboot-env.txt: u-boot-xlnx/u-boot TOOLCHAIN | build
 	$(TOOLS_PATH) CROSS_COMPILE=$(CROSS_COMPILE) scripts/get_default_envs.sh > $@
+endif
 
 build/uboot-env.bin: build/uboot-env.txt
 	u-boot-xlnx/tools/mkenvimage -s 0x20000 -o $@ $<
@@ -210,7 +223,7 @@ else ifeq (1, ${HAVE_VIVADO})
 	bash -c "source $(VIVADO_SETTINGS) && make -C maia-sdr/maia-hdl/projects/$(TARGET) && cp maia-sdr/maia-hdl/projects/$(TARGET)/$(TARGET).sdk/system_top.xsa $@"
 	unzip -l $@ | grep -q ps7_init || cp maia-sdr/maia-hdl/projects/$(TARGET)/$(TARGET).srcs/sources_1/bd/system/ip/system_sys_ps7_0/ps7_init* build/
 else ifneq ($(XSA_URL),)
-	wget -T 3 -t 1 -N --directory-prefix build $(XSA_URL)
+	wget -T 10 -t 2 -O $@ $(XSA_URL)
 endif
 
 ### TODO: Build system_top.xsa from src if dl fails ...
@@ -268,8 +281,13 @@ zip-all: $(TARGETS)
 	zip -j build/$(ZIP_ARCHIVE_PREFIX)-fw-$(VERSION).zip $^
 
 dfu-$(TARGET): build/$(TARGET).dfu
+ifeq ($(TARGET),pzsdr_p201pro)
+	dfu-util -d 0456:b674 -D build/$(TARGET).dfu -a firmware.dfu
+	@echo "Cold power-cycle the P201Pro to boot the new firmware."
+else
 	dfu-util -D build/$(TARGET).dfu -a firmware.dfu
 	dfu-util -e
+endif
 
 dfu-sf-uboot: build/boot.dfu build/uboot-env.dfu
 	echo "Erasing u-boot be careful - Press Return to continue... " && read key  && \
