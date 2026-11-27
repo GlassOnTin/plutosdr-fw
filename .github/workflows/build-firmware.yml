@@ -10,7 +10,7 @@ jobs:
   build-firmware:
     strategy:
       matrix:
-        target: [pluto, plutoplus]
+        target: [pluto, plutoplus, pzsdr_p201pro]
     name: Build firmware
     runs-on: [self-hosted, vivado]
     steps:

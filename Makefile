@@ -29,7 +29,7 @@ $(error "      3] export VIVADO_VERSION=v20xx.x")
 endif
 
 TARGET ?= pluto
-SUPPORTED_TARGETS:=pluto sidekiqz2 plutoplus
+SUPPORTED_TARGETS:=pluto sidekiqz2 plutoplus pzsdr_p201pro
 
 # Include target specific constants
 include scripts/$(TARGET).mk
@@ -49,7 +49,7 @@ endif
 
 ifeq ($(findstring $(TARGET),$(SUPPORTED_TARGETS)),)
 all:
-	@echo "Invalid `TARGET variable ; valid values are: pluto, sidekiqz2, plutoplus" &&
+	@echo "Invalid `TARGET variable ; valid values are: pluto, sidekiqz2, plutoplus, pzsdr_p201pro" &&
 	exit 1
 else
 all: clean-build $(TARGETS) zip-all legal-info
@@ -204,11 +204,11 @@ build/$(TARGET).itb: u-boot-xlnx/tools/mkimage build/zImage build/rootfs.cpio.gz
 	u-boot-xlnx/tools/mkimage -f scripts/$(TARGET).its $@
 
 build/system_top.xsa:  | build
-ifeq (1, ${HAVE_VIVADO})
+ifneq ($(XSA_FILE),)
+	cp $(XSA_FILE) $@
+else ifeq (1, ${HAVE_VIVADO})
 	bash -c "source $(VIVADO_SETTINGS) && make -C maia-sdr/maia-hdl/projects/$(TARGET) && cp maia-sdr/maia-hdl/projects/$(TARGET)/$(TARGET).sdk/system_top.xsa $@"
 	unzip -l $@ | grep -q ps7_init || cp maia-sdr/maia-hdl/projects/$(TARGET)/$(TARGET).srcs/sources_1/bd/system/ip/system_sys_ps7_0/ps7_init* build/
-else ifneq ($(XSA_FILE),)
-	cp $(XSA_FILE) $@
 else ifneq ($(XSA_URL),)
 	wget -T 3 -t 1 -N --directory-prefix build $(XSA_URL)
 endif

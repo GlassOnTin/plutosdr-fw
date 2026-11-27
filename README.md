@@ -11,8 +11,8 @@ Firmware License : [![Many Licenses](https://img.shields.io/badge/license-LGPL2+
 
 ## Installation and supported hardware
 
-This repository contains Maia SDR firmware images for the ADI Pluto and the
-Pluto+.
+This repository contains Maia SDR firmware images for the ADI Pluto, the
+Pluto+, and the PUZHI PZSDR P201Pro.
 
 See the [installation instructions](https://maia-sdr.org/installation/) for how
 to install the firmware and for other supported devices.
@@ -92,4 +92,35 @@ is probably better to disable `ipaddrmulti` in the Pluto+.
 The Pluto+ firmware can be built with
 ```
 TARGET=plutoplus make
+```
+
+## PUZHI PZSDR P201Pro
+
+The PUZHI PZSDR P201Pro (`pzsdr_p201pro`) uses a Zynq XC7Z020-2CLG400 and an
+AD9361/AD9363 transceiver with a board-specific FPGA pinout and USB ULPI reset
+on MIO48. Neither the `pluto` nor the `plutoplus` image will boot or probe the
+AD9361 on this board.
+
+The P201Pro ships with a Winbond W25Q256 QSPI flash chip (`failed to read ear
+reg` under the Linux `spi-nor` driver), so writing QSPI partitions from Linux
+(including the USB mass-storage `pluto.frm` update path, `flashcp`, or
+`fw_setenv`) corrupts the flash contents. Flash `pzsdr_p201pro.dfu` from the
+U-Boot prompt over the onboard FT2232 serial console (`115200 8N1`) instead:
+
+```
+PZSDR> run dfu_sf
+```
+
+Then from the host:
+
+```
+dfu-util -d 0456:b674 -D build/pzsdr_p201pro.dfu -a firmware.dfu
+```
+
+Cold power-cycle the board after the DFU transfer completes so the QSPI flash
+resets to 3-byte addressing mode before BootROM reads it.
+
+Build with:
+```
+TARGET=pzsdr_p201pro make
 ```
