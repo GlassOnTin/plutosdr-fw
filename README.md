@@ -1,19 +1,62 @@
-# Maia SDR firmware for PUZHI PZSDR P201Pro (`pzsdr_p201pro`)
+# Maia SDR firmware for PUZHI PZSDR P201Pro and OpenSource SDRLab 7020 / PlutoSky R2
 
-This fork of [maia-sdr/plutosdr-fw](https://github.com/maia-sdr/plutosdr-fw) adds firmware builds and prebuilt DFU images for the **PUZHI PZSDR P201Pro** (`XC7Z020-2CLG400` + `AD9361`/`AD9363`).
+This fork of [maia-sdr/plutosdr-fw](https://github.com/maia-sdr/plutosdr-fw) provides Maia SDR firmware builds and prebuilt images for two Zynq-7020 + AD936x boards:
 
-- Latest P201Pro release: [Releases (`pzsdr-p201pro-v0.8.3`)](https://github.com/GlassOnTin/plutosdr-fw/releases/latest)
-- Hardware reverse-engineering notes, pinout tables, and recovery tools: [GlassOnTin/pzsdr-p201pro](https://github.com/GlassOnTin/pzsdr-p201pro)
+- **OpenSource SDRLab 7020 / PlutoSky R2** (`TARGET=opensourcesdrlab`, `XC7Z020-2CLG484` + LVDS `AD9361` + Gigabit Ethernet + `ADF4001` VCTCXO PLL): [Release `opensourcesdrlab-v0.8.3`](https://github.com/GlassOnTin/plutosdr-fw/releases/tag/opensourcesdrlab-v0.8.3)
+- **PUZHI PZSDR P201Pro / P203Pro** (`TARGET=pzsdr_p201pro`, `XC7Z020-2CLG400` + CMOS `AD9361`/`AD9363`): [Release `pzsdr-p201pro-v0.8.3`](https://github.com/GlassOnTin/plutosdr-fw/releases/tag/pzsdr-p201pro-v0.8.3)
+- HDL fork (`maia-hdl/projects/{opensourcesdrlab,pzsdr_p201pro}`): [GlassOnTin/maia-sdr](https://github.com/GlassOnTin/maia-sdr)
+- P201Pro pinout & reverse-engineering notes: [GlassOnTin/pzsdr-p201pro](https://github.com/GlassOnTin/pzsdr-p201pro)
 - Upstream Maia SDR project: [maia-sdr.org](https://maia-sdr.org) ([maia-sdr/maia-sdr#163](https://github.com/maia-sdr/maia-sdr/issues/163))
 
-## Flashing the PUZHI PZSDR P201Pro
-
-Neither the upstream `pluto` nor `plutoplus` firmware image boots or probes the AD9361 on the P201Pro (different Zynq `XC7Z020` fabric, board-specific AD9361 CMOS/SPI pinout, SPI mode 1, and `MIO48` USB ULPI reset).
-
 > [!CAUTION]
-> The P201Pro ships with a Winbond `W25Q256` 32 MiB QSPI flash (`failed to read ear reg` under Linux `spi-nor`). Writing QSPI partitions from Linux (`pluto.frm` USB mass-storage updates, `flashcp`, `dd`, or `fw_setenv`) corrupts QSPI flash above 16 MiB. Always flash from U-Boot DFU (`run dfu_sf`) and keep the factory `mtd0` `BOOT.bin` intact.
+> Both boards ship with a Winbond `W25Q256` 32 MiB QSPI flash (`failed to read ear reg` under Linux `spi-nor`). Never write QSPI partitions from Linux (`pluto.frm` USB mass-storage updates, `flashcp`, `dd`, or `fw_setenv`), as 4-byte addressing mode corrupts QSPI above 16 MiB or prevents warm Zynq BootROM boot. Only write flash from U-Boot (`saveenv` or `run dfu_sf`) and keep the factory `mtd0` `BOOT.bin` intact.
 
-1. Download `pzsdr-p201pro-fw-pzsdr-p201pro-v0.8.3.zip` (or `pzsdr_p201pro.dfu` and `uboot-env.dfu`) from [Releases](https://github.com/GlassOnTin/plutosdr-fw/releases/latest).
+---
+
+## 1. OpenSource SDRLab 7020 / PlutoSky R2 (`opensourcesdrlab`)
+
+The OpenSource SDRLab Z7020 (identical 83-pin FPGA I/O assignment to PlutoSky R2) uses an `XC7Z020-2CLG484`, 1 GiB 32-bit DDR3, LVDS `AD9361` on Bank 13, PS UART1 on `MIO 8..9`, USB0 ULPI reset on `MIO 46`, an `ADF4001` 40 MHz VCTCXO / 10 MHz REFIN controller on Bank 33, and Gigabit Ethernet (`eth0`, default `192.168.1.10/24`) via a PL Xilinx `gmii_to_rgmii` bridge to an onboard `RTL8211F` PHY.
+
+### Option A (Recommended): Persistent microSD-first dual-boot
+
+This keeps the stock QSPI firmware untouched below the 16 MiB `W25Q256` boundary. With the microSD card inserted, the board boots Maia SDR automatically; with the card removed, it falls back to the factory QSPI firmware.
+
+1. Download `opensourcesdrlab.itb` from [Release `opensourcesdrlab-v0.8.3`](https://github.com/GlassOnTin/plutosdr-fw/releases/tag/opensourcesdrlab-v0.8.3) and copy it to the root of a FAT32 microSD card (`/opensourcesdrlab.itb`).
+2. Insert the microSD card and connect the JTAG/UART USB-C port (`/dev/ttyUSB1` or `/dev/serial/by-id/usb-Digilent_*-if01-port0`, `115200 8N1`) and Gigabit Ethernet (`192.168.1.1/24` on the host).
+3. Halt in U-Boot (from stock Linux run `/usr/sbin/device_reboot break`, or press a key at power-on if `bootdelay` > 0) and configure `try_sd_maia` in U-Boot (`mtd1`):
+   ```
+   Pluto> setenv try_sd_maia 'if mmcinfo && test -e mmc 0 /opensourcesdrlab.itb; then echo Booting Maia SDR from microSD... && fatload mmc 0 ${fit_load_address} opensourcesdrlab.itb && run adi_loadvals; setenv bootargs console=ttyPS0,115200 maxcpus=2 rootfstype=ramfs root=/dev/ram0 rw earlyprintk clk_ignore_unused uio_pdrv_genirq.of_id=uio_pdrv_genirq uboot="${uboot-version}" && bootm ${fit_load_address}#config@0; fi'
+   Pluto> setenv qspiboot 'set stdout nulldev;adi_hwref;test -n $PlutoRevA || gpio input 10 && set stdout serial@e0001000 && sf probe && sf protect lock 0 100000 && run dfu_sf;  set stdout serial@e0001000;itest *f8000258 == 480003 && run clear_reset_cause && run dfu_sf; itest *f8000258 == 480007 && run clear_reset_cause && run ramboot_verbose; itest *f8000258 == 480006 && run clear_reset_cause && run qspiboot_verbose; itest *f8000258 == 480002 && run clear_reset_cause && exit; run try_sd_maia; echo Booting silently && set stdout nulldev; run read_sf && run adi_loadvals; envversion;setenv bootargs console=ttyPS0,115200 maxcpus=${maxcpus} rootfstype=ramfs root=/dev/ram0 rw quiet loglevel=4 clk_ignore_unused uboot="${uboot-version}" && bootm ${fit_load_address}#${fit_config} || set stdout serial@e0001000;echo BOOT failed entering DFU mode ... && sf protect lock 0 100000 && run dfu_sf'
+   Pluto> sf probe 0:0 50000000 0 && saveenv
+   Pluto> reset
+   ```
+4. After ~15 seconds, open `http://192.168.1.10:8000` (or `https://192.168.1.10/`) over Gigabit Ethernet (or `http://192.168.2.1:8000` over USB RNDIS). SSH login is `root` / `analog`.
+
+### Option B: Direct QSPI DFU flash
+
+Stock QSPI caps `firmware.dfu` at `14 MiB` (`0x0E00000`), so flashing `opensourcesdrlab.dfu` (`17.0 MiB`) directly to QSPI requires flashing `opensourcesdrlab-uboot-env.dfu` first to expand `firmware.dfu` to `0x1E00000`, then cold power-cycling after DFU:
+```
+Pluto> run dfu_sf
+```
+On the host (with the USB OTG port connected):
+```
+dfu-util -d 0456:b674 -D opensourcesdrlab-uboot-env.dfu -a uboot-env.dfu
+dfu-util -d 0456:b674 -D opensourcesdrlab.dfu -a firmware.dfu
+```
+Unplug and reconnect power (cold power-cycle) to reset the `W25Q256` to 3-byte addressing mode.
+
+### Verified vs unverified on OpenSource SDRLab hardware
+
+- Verified on OpenSource SDRLab (`XC7Z020-2CLG484` + `AD9361` Rev 0): unattended microSD-first boot (`try_sd_maia` in `mtd1` + `opensourcesdrlab.itb` on `mmcblk0p1`), 1 GiB DDR3, `RTL8211F` 1000Mb/Full Gigabit Ethernet (`0.21 ms` RTT, deterministic MAC), `ADF4001` free-run init (`cp_active = 0`), `ad9361` LVDS RX calibration up to 61.44 MSPS, `/waterfall` 4096-FFT (+95.47 dB RX BIST CW SNR at bin 2560, 111.49 dB image rejection), DDC decimation, and 61.44 MSPS `IQ16bit` SigMF capture (`30,720,000` samples, 0 dropped samples, downloaded at 293 Mbps over Gigabit Ethernet).
+- Unverified: locking `ADF4001` to an external 10 MHz reference on `REFIN`, physical SD-ejected fallback boot, direct QSPI flashing above 16 MiB on this unit, and `boot.dfu` (`mtd0` FSBL + U-Boot replacement).
+
+---
+
+## 2. PUZHI PZSDR P201Pro / P203Pro (`pzsdr_p201pro`)
+
+Neither the upstream `pluto` nor `plutoplus` firmware image boots or probes the AD9361 on the P201Pro (different Zynq `XC7Z020-2CLG400` fabric, board-specific AD9361 CMOS/SPI pinout, SPI mode 1, and `MIO48` USB ULPI reset).
+
+1. Download `pzsdr-p201pro-fw-pzsdr-p201pro-v0.8.3.zip` (or `pzsdr_p201pro.dfu` and `uboot-env.dfu`) from [Release `pzsdr-p201pro-v0.8.3`](https://github.com/GlassOnTin/plutosdr-fw/releases/tag/pzsdr-p201pro-v0.8.3).
 2. Remove any SD card, set the boot switch to the SD/QSPI position, and connect the USB-C port to your host. The onboard FT2232 exposes the PS UART1 console on its second serial port (`/dev/ttyUSB1` on Linux, `115200 8N1`).
 3. Open `/dev/ttyUSB1` at `115200 8N1`, power-cycle the board, press Enter during the 3-second boot countdown to stop at the `PZSDR>` U-Boot prompt, and start QSPI DFU mode:
    ```
@@ -27,20 +70,25 @@ Neither the upstream `pluto` nor `plutoplus` firmware image boots or probes the 
 5. Cold power-cycle the board (unplug and reconnect USB-C) so the Winbond `W25Q256` resets to 3-byte addressing mode before Zynq BootROM reads QSPI. Do not use `dfu-util -e` warm reset.
 6. After ~15 seconds, open `http://192.168.2.1:8000` over USB RNDIS (`root` / `analog` over SSH).
 
-### Verified vs unverified on hardware
+### Verified vs unverified on P201Pro hardware
 
 - Verified on P201Pro (`XC7Z020-2CLG400` + `AD9363`): cold QSPI boot (`uboot-env.dfu` on `mtd1` + `pzsdr_p201pro.dfu` on `mtd3` with factory `BOOT.bin` on `mtd0`), `ad9361` + `cf-ad9361-lpc` RX PRBS digital interface calibration up to 61.44 MSPS, `/waterfall` WebSocket 4096-FFT (+95.4 dB RX BIST CW SNR, 105.5 dB image rejection), and 61.44 MSPS `IQ16bit` SigMF DMA recording.
 - Unverified: `boot.dfu` (FSBL + U-Boot replacement for `mtd0`) has not been flashed over the factory `BOOT.bin`, and 11 of the 12 `tx_data_out` intra-bus bit positions are unverified on RF because Maia SDR is RX-only (`DAC_DDS_DISABLE = 1`).
 
-### Building from source
+---
 
-Clone with submodules (`GlassOnTin/{maia-sdr,linux,buildroot,u-boot-xlnx}` on `pzsdr-p201pro`):
+## Building from source
+
+Clone recursively (`GlassOnTin/{maia-sdr,linux,buildroot,u-boot-xlnx}`):
 ```
 git clone --recursive https://github.com/GlassOnTin/plutosdr-fw.git
 cd plutosdr-fw
+# For OpenSource SDRLab 7020 / PlutoSky R2:
+DOCKER_USER="$(id -u):$(id -g)" TARGET=opensourcesdrlab docker compose run --rm build
+# For PUZHI PZSDR P201Pro:
 DOCKER_USER="$(id -u):$(id -g)" TARGET=pzsdr_p201pro docker compose run --rm build
 ```
-If Vivado is not installed inside the container, `Makefile` downloads `pzsdr_p201pro_system_top.xsa` from the release assets automatically (or pass `XSA_FILE=/path/to/pzsdr_p201pro_system_top.xsa`).
+If Vivado is not installed inside the container, `Makefile` downloads the target's `*_system_top.xsa` from the GitHub Releases assets automatically (or pass `XSA_FILE=/path/to/system_top.xsa`).
 
 ---
 
@@ -50,92 +98,3 @@ This repository contains the modified ADALM Pluto firmware for the
 [Maia SDR](https://maia-sdr.org) project. See
 [analogdevicesinc/plutosdr-fw](https://github.com/analogdevicesinc/plutosdr-fw)
 for the default ADI firmware.
-
-Latest binary Release : [![GitHub Release](https://img.shields.io/github/release/maia-sdr/plutosdr-fw.svg)](https://github.com/maia-sdr/plutosdr-fw/releases/latest)  [![Github Releases](https://img.shields.io/github/downloads/maia-sdr/plutosdr-fw/total.svg)](https://github.com/maia-sdr/plutosdr-fw/releases/latest)
-
-Firmware License : [![Many Licenses](https://img.shields.io/badge/license-LGPL2+-blue.svg)](https://github.com/analogdevicesinc/plutosdr-fw/blob/master/LICENSE.md)  [![Many License](https://img.shields.io/badge/license-GPL2+-blue.svg)](https://github.com/analogdevicesinc/plutosdr-fw/blob/master/LICENSE.md)  [![Many License](https://img.shields.io/badge/license-BSD-blue.svg)](https://github.com/analogdevicesinc/plutosdr-fw/blob/master/LICENSE.md)  [![Many License](https://img.shields.io/badge/license-apache-blue.svg)](https://github.com/analogdevicesinc/plutosdr-fw/blob/master/LICENSE.md) and many others.
-
-## Installation and supported hardware
-
-This repository contains Maia SDR firmware images for the ADI Pluto, the
-Pluto+, and the PUZHI PZSDR P201Pro.
-
-See the [installation instructions](https://maia-sdr.org/installation/) for how
-to install the firmware and for other supported devices.
-
-## Support
-
-Support is handled through Github issues or dicussions. Issues dealing with the ADALM Pluto
-firmware itself (building the firmware, flashing the firmware, etc.) should go
-as
-[issues in the plutosdr-fw repository](https://github.com/maia-sdr/plutosdr-fw/issues).
-Issues having to do with Maia SDR (software or FPGA bugs, features requests, etc.)
-should go as [issues in the maia-sdr repository](https://github.com/maia-sdr/maia-sdr/issues).
-There are also
-[Github discussions in the maia-sdr repository](https://github.com/maia-sdr/maia-sdr/discussions)
-for any topics which are not issues (general questions, comments, etc.).
-
-## Build instructions
-
-Using the `ghcr.io/maia-sdr/maia-sdr-devel` Docker image from
-[maia-sdr-docker](https://github.com/maia-sdr/maia-sdr-docker) is recommended to build
-the firmware. To build the FPGA bitstream, Vivado 2023.2 is required.
-
-Once the environment variables and `PATH` have been set as indicated in the
-[Docker container README](https://github.com/maia-sdr/maia-sdr-docker#readme),
-the firmware can be built using
-```
-make
-```
-
-It is also possible to build using `docker compose` by running
-```
-DOCKER_USER="$(id -u):$(id -g)" TARGET=pluto docker compose run --rm build
-```
- 
-## Pluto+
-
-**Disclaimer:** The Maia SDR project acknowledges that the name Pluto+ is
-  unfortunate, because this hardware device is unrelated to Analog Devices
-  ADALM products. However, this device is not known by any other name, so us
-  referring to it in another way would have been very confusing. Therefore,
-  within Maia SDR, the firmware build for the Pluto+ is refered to as Pluto+ or
-  `plutoplus`.
-
-Here are some notes about the Pluto+ Maia SDR firmware.
-
-The Pluto+ is largerly compatible with the ADALM-Pluto in terms of firmware. It
-uses a different Zynq 7010 package and FPGA pinout, but its pinout ensures that
-all the signals go to the same FPGA wirebonding pads (even though the BGA pins
-are called differently and placed differently in the package). This means that a
-regular ADALM-Pluto firmware mostly works on the Pluto+, though Ethernet and the
-SD card will not work because the ADALM-Pluto does not have this hardware. There
-is one pinout difference between the ADALM-Pluto and the Pluto+: the USB PHY
-reset (URST) on the ADALM-Pluto is connected to MIO52. On the Pluto+ it is
-usually connected to MIO46, because MIO52 is required for the Ethernet
-MDIO. However, the Pluto+ has a jumper to allow connecting the USB PHY reset to
-MIO52 instead when a firmware for the ADALM-Pluto (which does not support
-Ethernet) is used (see the [plutoplus
-README](https://github.com/plutoplus/plutoplus/tree/master#jumpers-and-pinouts)). When
-using the Pluto+ Maia SDR firmware, it is required to connect the jumper to
-MIO46.
-
-There is usually no point in using the ADALM-Pluto Maia SDR firmware in a
-Pluto+. Generally, the Pluto+ Maia SDR firmware should be used, as it supports
-Ethernet and the SD card.
-
-In order to distinguish it from the ADALM-Pluto firmware, the files for the
-Pluto+ Maia SDR firmware are called `plutoplus` instead of `plutosdr` or
-`pluto`. When using the USB storage firmware update method, the file that is
-copied to the USB storage device must be called `pluto.frm`. The file
-`plutoplus.frm` must be renamed to `pluto.frm`.
-
-The
-[`ipaddrmulti`](https://maia-sdr.org/installation/#configure-the-pluto-usb-ethernet)
-feature can conflict with the IP address assignment for the Pluto+ Ethernet. It
-is probably better to disable `ipaddrmulti` in the Pluto+.
-
-The Pluto+ firmware can be built with
-```
-TARGET=plutoplus make
-```

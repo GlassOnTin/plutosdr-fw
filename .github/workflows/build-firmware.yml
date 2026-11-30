@@ -11,7 +11,7 @@ jobs:
     if: github.repository == 'maia-sdr/plutosdr-fw'
     strategy:
       matrix:
-        target: [pluto, plutoplus, pzsdr_p201pro]
+        target: [pluto, plutoplus, pzsdr_p201pro, opensourcesdrlab]
     name: Build firmware
     runs-on: [self-hosted, vivado]
     steps:

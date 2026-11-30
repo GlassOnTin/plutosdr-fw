@@ -29,7 +29,8 @@ $(error "      3] export VIVADO_VERSION=v20xx.x")
 endif
 
 TARGET ?= pluto
-SUPPORTED_TARGETS:=pluto sidekiqz2 plutoplus pzsdr_p201pro
+SUPPORTED_TARGETS:=pluto sidekiqz2 plutoplus pzsdr_p201pro opensourcesdrlab
+ROOTFS_CPIO_FILE ?= rootfs.cpio.gz
 
 # Include target specific constants
 include scripts/$(TARGET).mk
@@ -57,7 +58,7 @@ endif
 
 ifeq ($(findstring $(TARGET),$(SUPPORTED_TARGETS)),)
 all:
-	@echo "Invalid `TARGET variable ; valid values are: pluto, sidekiqz2, plutoplus, pzsdr_p201pro" &&
+	@echo "Invalid `TARGET variable ; valid values are: pluto, sidekiqz2, plutoplus, pzsdr_p201pro, opensourcesdrlab" &&
 	exit 1
 else
 all: clean-build $(TARGETS) zip-all legal-info
@@ -118,7 +119,7 @@ linux/arch/arm/boot/dts/%.dtb: TOOLCHAIN linux/arch/arm/boot/dts/%.dts  linux/ar
 	$(TOOLS_PATH) DTC_FLAGS=-@ make -C linux -j $(NCORES) ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) $(notdir $@)
 
 build/%.dtb: linux/arch/arm/boot/dts/%.dtb | build
-	dtc -q -@ -I dtb -O dts $< | sed 's/axi {/amba {/g' | dtc -q -@ -I dts -O dtb -o $@
+	dtc -q -@ -I dtb -O dts $< | sed -e 's/axi {/amba {/g' -e 's|"/axi/|"/amba/|g' | dtc -q -@ -I dts -O dtb -o $@
 
 ### maia-kmod ###
 maia-sdr/maia-kmod/maia-sdr.ko: TOOLCHAIN
@@ -195,7 +196,7 @@ iqengine: buildroot/board/$(TARGET)/iqengine buildroot/board/$(TARGET)/iqengine-
 
 ### Buildroot ###
 
-buildroot/output/images/rootfs.cpio.gz: buildroot/board/$(TARGET)/maia-sdr.ko buildroot/board/$(TARGET)/maia-httpd maia-wasm iqengine
+buildroot/output/images/$(ROOTFS_CPIO_FILE): buildroot/board/$(TARGET)/maia-sdr.ko buildroot/board/$(TARGET)/maia-httpd maia-wasm iqengine
 	@echo device-fw $(VERSION)> $(CURDIR)/buildroot/board/$(TARGET)/VERSIONS
 	@$(foreach dir,$(VSUBDIRS),echo $(dir) $(shell cd $(dir) && git describe --abbrev=4 --dirty --always --tags) >> $(CURDIR)/buildroot/board/$(TARGET)/VERSIONS;)
 	make -C buildroot ARCH=arm zynq_$(TARGET)_defconfig
@@ -208,12 +209,12 @@ endif
 
 	make -C buildroot BUSYBOX_CONFIG_FILE=$(CURDIR)/buildroot/board/$(TARGET)/busybox-1.25.0.config all
 
-.PHONY: buildroot/output/images/rootfs.cpio.gz
+.PHONY: buildroot/output/images/$(ROOTFS_CPIO_FILE)
 
-build/rootfs.cpio.gz: buildroot/output/images/rootfs.cpio.gz | build
+build/$(ROOTFS_CPIO_FILE): buildroot/output/images/$(ROOTFS_CPIO_FILE) | build
 	cp $< $@
 
-build/$(TARGET).itb: u-boot-xlnx/tools/mkimage build/zImage build/rootfs.cpio.gz $(TARGET_DTS_FILES) build/system_top.bit
+build/$(TARGET).itb: u-boot-xlnx/tools/mkimage build/zImage build/$(ROOTFS_CPIO_FILE) $(TARGET_DTS_FILES) build/system_top.bit
 	u-boot-xlnx/tools/mkimage -f scripts/$(TARGET).its $@
 
 build/system_top.xsa:  | build
@@ -281,9 +282,9 @@ zip-all: $(TARGETS)
 	zip -j build/$(ZIP_ARCHIVE_PREFIX)-fw-$(VERSION).zip $^
 
 dfu-$(TARGET): build/$(TARGET).dfu
-ifeq ($(TARGET),pzsdr_p201pro)
+ifneq (,$(filter $(TARGET),pzsdr_p201pro opensourcesdrlab))
 	dfu-util -d 0456:b674 -D build/$(TARGET).dfu -a firmware.dfu
-	@echo "Cold power-cycle the P201Pro to boot the new firmware."
+	@echo "Cold power-cycle the board to boot the new firmware."
 else
 	dfu-util -D build/$(TARGET).dfu -a firmware.dfu
 	dfu-util -e
